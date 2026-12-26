@@ -1,88 +1,44 @@
+
 import pandas as pd
 import re
+import streamlit as st
+
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
-import streamlit as st
 
 
-## Part 1: Data Preprocessing
-## Task 1: Load and understand Dataset
+# ==========================================
+# STREAMLIT PAGE CONFIGURATION
+# ==========================================
 
-# 1. Load Dataset
-df = pd.read_csv("data/top_1000_popular_movies_tmdb.csv", engine="python")
-
-# 2. Dataset Shape
-print("\n========== DATASET SHAPE ==========")
-print("Rows:", df.shape[0])
-print("Columns:", df.shape[1])
-
-# 3. Column Names
-print("\n========== COLUMN NAMES ==========")
-print(df.columns.tolist())
-
-# 4. First 5 Rows
-print("\n========== FIRST 5 ROWS ==========")
-print(df.head())
-
-# 5. Dataset Information
-print("\n========== DATASET INFORMATION ==========")
-df.info()
-
-# 6. Statistical Summary
-print("\n========== STATISTICAL SUMMARY ==========")
-print(df.describe(include="all"))
-
-# 7. Missing Values
-print("\n========== MISSING VALUES ==========")
-print(df.isnull().sum())    
-
-# 8. Duplicate Records
-print("\n========== DUPLICATE RECORDS ==========")
-print("Total Duplicates:", df.duplicated().sum())
+st.set_page_config(
+    page_title="Movie Recommendation System",
+    page_icon="🎬",
+    layout="wide"
+)
 
 
-# 9. Data Types
-print("\n========== DATA TYPES ==========")
-print(df.dtypes)
+# ==========================================
+# TASK 2: TEXT PREPROCESSING
+# ==========================================
 
-
-# 10. Identify Text Columns
-print("\n========== TEXT COLUMNS ==========")
-
-text_columns = df.select_dtypes(include=["object"]).columns.tolist()
-
-print(text_columns)
-
-
-# 11. Identify Columns Used for Recommendations
-print("\n========== RECOMMENDATION TEXT COLUMNS ==========")
-
-recommendation_columns = [
-    "genres",
-    "overview",
-    "tagline"
-]
-
-print(recommendation_columns)
-
-
-
-## Task 2: Text Preprocessing for Recommandation
 def preprocess_text(text):
 
     # Handle missing values
     if pd.isna(text):
         return ""
 
-    # 1. Convert text to lowercase
+    # Convert text to lowercase
     text = text.lower()
 
-    # 2. Remove punctuation and special characters
+    # Remove internal hyphens and apostrophes
     text = re.sub(r"(?<=[a-zA-Z])[-'](?=[a-zA-Z])", "", text)
+
+    # Remove punctuation and special characters
     text = re.sub(r"[^a-zA-Z0-9\s]", " ", text)
 
-    # 3. Remove stopwords
+    # Remove stopwords
     words = text.split()
 
     words = [
@@ -93,93 +49,76 @@ def preprocess_text(text):
     return " ".join(words)
 
 
-# Columns used for recommendations
-recommendation_columns = [
-    "genres",
-    "overview",
-    "tagline"
-]
+# ==========================================
+# LOAD AND PROCESS DATA
+# ==========================================
 
-# Apply text preprocessing
-for column in recommendation_columns:
+@st.cache_resource
+def load_and_process_data():
 
-    df[column + "_clean"] = df[column].apply(preprocess_text)
+    # Task 1: Load Dataset
+    df = pd.read_csv(
+        "data/top_1000_popular_movies_tmdb.csv",
+        engine="python"
+    )
 
+    # Columns used for recommendations
+    recommendation_columns = [
+        "genres",
+        "overview",
+        "tagline"
+    ]
 
-# Display original and cleaned text
-print("\n========== TEXT PREPROCESSING RESULTS ==========")
+    # Task 2: Apply Text Preprocessing
+    for column in recommendation_columns:
+        df[column + "_clean"] = df[column].apply(preprocess_text)
 
-for column in recommendation_columns:
+    # Task 3: Combine cleaned text columns
+    df["clean_text"] = (
+        df["genres_clean"] + " " +
+        df["overview_clean"] + " " +
+        df["tagline_clean"]
+    )
 
-    print(f"\nOriginal {column}:")
-    print(df[column].iloc[0])
-    
-    print(f"\nCleaned {column}:")
-    print(df[column + "_clean"].iloc[0])
-    
-    
-    
-    
-## Part 2: Text Vectorization
-## Task 3: Vectorization using TD-IDF
+    # Initialize TF-IDF Vectorizer
+    tfidf = TfidfVectorizer(
+        max_features=5000,
+        ngram_range=(1, 2)
+    )
 
+    # Convert text into numerical vectors
+    tfidf_matrix = tfidf.fit_transform(df["clean_text"])
 
-# Combine cleaned text columns
-df["combined_features"] = (
-    df["genres_clean"] + " " +
-    df["overview_clean"] + " " +
-    df["tagline_clean"]
-)
-    
-
-# Initialize TF-IDF Vectorizer
-tfidf = TfidfVectorizer(
-    max_features=5000,
-    ngram_range=(1, 2)
-)
-
-# Convert text into numerical vectors
-tfidf_matrix = tfidf.fit_transform(df["combined_features"])
-
-# Display TF-IDF matrix shape
-print("\n========== TF-IDF MATRIX SHAPE ==========")
-print(tfidf_matrix.shape)
-
-## Task 4: Similarity Computation
-
-# Calculate cosine similarity between all movies
-similarity_matrix = cosine_similarity(
-    tfidf_matrix,
-    dense_output=False
-)
-
-# Display similarity matrix shape
-print("\n========== SIMILARITY MATRIX SHAPE ==========")
-print(similarity_matrix.shape)
+    return df, tfidf_matrix
 
 
+# Load processed data
+df, tfidf_matrix = load_and_process_data()
 
-## Part 3: Recommandation Logic
-## Task 5: Build Recommandation Function
 
+# ==========================================
+# TASK 5: RECOMMENDATION FUNCTION
+# ==========================================
 
 def recommend(item_name, top_n=5):
 
-    # 1. Find index of the selected movie
+    # Find index of the selected movie
     movie_index = df[
         df["title"].str.lower() == item_name.lower()
     ].index
 
     if len(movie_index) == 0:
-        print("Movie not found!")
-        return
+        return None
 
     movie_index = movie_index[0]
 
-    # 2. Get similarity scores
-    similarity_scores = similarity_matrix[movie_index].toarray().flatten()
+    # Calculate similarity for the selected movie only
+    similarity_scores = cosine_similarity(
+        tfidf_matrix[movie_index],
+        tfidf_matrix
+    ).flatten()
 
-    # 3. Sort similarity scores in descending order
+    # Sort similarity scores in descending order
     similar_movies = similarity_scores.argsort()[::-1]
 
     # Exclude the selected movie itself
@@ -194,36 +133,11 @@ def recommend(item_name, top_n=5):
     return df.iloc[top_movies][["title"]].assign(
         similarity_score=similarity_scores[top_movies]
     )
-    
-    
-    # Test with at least 3 different movies
 
-print("\n========== RECOMMENDATION TESTING ==========")
 
-test_movies = df["title"].dropna().drop_duplicates().head(3)
-
-for movie in test_movies:
-    print(f"\nRecommendations for: {movie}")
-
-    result = recommend(movie, top_n=5)
-
-    print(result)
-    
-    
-    
- ##  Part 4: Simple App Interface
- ## Task 6: Build UI using Streamlit
- 
- 
- # ==========================================
-# STREAMLIT UI
 # ==========================================
-
-st.set_page_config(
-    page_title="Movie Recommendation System",
-    page_icon="🎬",
-    layout="wide"
-)
+# TASK 6: STREAMLIT USER INTERFACE
+# ==========================================
 
 st.title("🎬 Movie Recommendation System")
 
@@ -249,4 +163,6 @@ if st.button("Get Recommendations"):
             recommendations,
             use_container_width=True,
             hide_index=True
-        )   
+        )
+    else:
+        st.error("Movie not found!")
