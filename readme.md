@@ -80,5 +80,6 @@ A simple interactive interface is built using Streamlit, allowing users to selec
 
 
 ## Deployment
+https://movie-recommendation-system-1fda.onrender.com
 
 The application was deployed on Render. The deployment encountered memory-limit issues during runtime, so successful live validation is still pending.
